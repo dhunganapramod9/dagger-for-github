@@ -1,0 +1,100 @@
+name: Verify Dagger diagnostic output
+'on':
+  push:
+    branches:
+    - ci/verify-dagger-failed-outputs
+permissions:
+  contents: read
+jobs:
+  output:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Use output
+      id: use-output
+      uses: ./
+      with:
+        version: latest
+        verb: core
+        args: container from --address=alpine with-exec --args echo,-n,"hello world"
+          stdout
+    - name: Use output (check)
+      run: "target='${{ steps.use-output.outputs.output }}'\nif [[ \"$target\" ==\
+        \ \"hello world\" ]]; then\n  echo \"matches\"\n  exit 0\nelse\n  echo \"\
+        does not match\"\n  exit 1\nfi\n"
+    - name: Use trailing output
+      id: use-trailing-output
+      uses: ./
+      with:
+        version: latest
+        verb: core
+        args: container from --address=alpine with-exec --args echo,-n,-e,"hello world\n"
+          stdout
+    - name: Use output (check)
+      run: "target='${{ steps.use-trailing-output.outputs.output }}'\nresult='hello\
+        \ world\n'\nif [[ \"$target\" == \"$result\" ]]; then\n  echo \"matches\"\n\
+        \  exit 0\nelse\n  echo \"does not match\"\n  exit 1\nfi\n"
+    - name: Use multiline output
+      id: use-multiline-output
+      uses: ./
+      with:
+        version: latest
+        verb: core
+        args: container from --address=alpine with-exec --args echo,-n,-e,"hello\nworld"
+          stdout
+    - name: Use output (check)
+      run: "target='${{ steps.use-multiline-output.outputs.output }}'\nresult='hello\n\
+        world'\nif [[ \"$target\" == \"$result\" ]]; then\n  echo \"matches\"\n  exit\
+        \ 0\nelse\n  echo \"does not match\"\n  exit 1\nfi\n"
+    timeout-minutes: 7
+  failed-outputs:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install test Dagger CLI
+      run: "cat > \"$RUNNER_TEMP/dagger\" <<'EOF'\n#!/usr/bin/env bash\nif [[ \"$*\"\
+        \ == *version ]]; then\n  echo 'dagger v0.0.0'\n  exit 0\nfi\nprintf 'before\
+        \ failure\\n'\nprintf 'Trace: https://dagger.cloud/test/traces/abc123\\n'\
+        \ >&2\nexit 42\nEOF\nchmod +x \"$RUNNER_TEMP/dagger\"\necho \"$RUNNER_TEMP\"\
+        \ >> \"$GITHUB_PATH\"\n"
+    - name: Run failing command
+      id: fail
+      uses: ./
+      continue-on-error: true
+      with:
+        version: 0.0.0
+        args: fail
+        summary-path: ${{ runner.temp }}/failed-dagger-summary.md
+    - name: Check failure and diagnostics
+      env:
+        OUTCOME: ${{ steps.fail.outcome }}
+        STDOUT: ${{ steps.fail.outputs.output }}
+        TRACE_URL: ${{ steps.fail.outputs.traceURL }}
+      run: '[[ "$OUTCOME" == failure ]]
+
+        [[ "$STDOUT" == $''before failure\n'' ]]
+
+        [[ "$TRACE_URL" == https://dagger.cloud/test/traces/abc123 ]]
+
+        grep -F -- "$TRACE_URL" "$RUNNER_TEMP/failed-dagger-summary.md"
+
+        '
+    timeout-minutes: 7
+  summary-path:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Test summary-path
+      id: test-summary-path
+      uses: ./
+      with:
+        version: latest
+        verb: core
+        args: version
+        summary-path: /tmp/custom-summary.md
+    - name: Check custom summary file
+      run: "if [[ -f \"/tmp/custom-summary.md\" ]] && [[ -s \"/tmp/custom-summary.md\"\
+        \ ]]; then\n  echo \"Custom summary file exists and has content\"\n  echo\
+        \ \"Content preview:\"\n  head -10 \"/tmp/custom-summary.md\"\nelse\n  echo\
+        \ \"Custom summary file missing or empty\"\n  exit 1\nfi\n"
+    timeout-minutes: 7
